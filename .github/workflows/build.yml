@@ -2,6 +2,8 @@ name: render-gpu-image
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
 permissions:
   contents: read
   packages: write
@@ -9,15 +11,37 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # A pull request publishes :pr-test so it can be tried on a GPU Pod before merging.
+      IMAGE: ghcr.io/geravr/render-gpu-image:${{ github.event_name == 'pull_request' && 'pr-test' || 'v1' }}
+      # Optional Docker Hub copy. Skipped until both repository secrets exist.
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - name: Login
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Build without any repository files
-        run: docker build --provenance=false -t ghcr.io/geravr/render-gpu-image:v1 - < Dockerfile
-      - name: Check tools
+        run: docker build --provenance=false -t "$IMAGE" - < Dockerfile
+      - name: Check tools and render one second of video
         run: |
-          docker run --rm ghcr.io/geravr/render-gpu-image:v1 sh -c 'hyperframes --version && chromium --version && ffmpeg -version | head -1 && runpodctl version'
-          docker image inspect ghcr.io/geravr/render-gpu-image:v1 --format 'size bytes: {{.Size}}'
-      - name: Push
-        run: docker push ghcr.io/geravr/render-gpu-image:v1
+          mkdir smoke
+          cat > smoke/index.html <<'HTML'
+          <!doctype html>
+          <html><head><meta charset="utf-8"><style>body{margin:0}#root{width:320px;height:320px;background:#4b1d6b;color:#fff;font:48px sans-serif}</style></head>
+          <body><div id="root" data-composition-id="main" data-start="0" data-duration="1" data-width="320" data-height="320">ok 🎬</div>
+          <script>window.__timelines={main:{duration:()=>1,seek(){},totalTime(){},pause(){},play(){},time(){return 0},getChildren(){return []}}}</script></body></html>
+          HTML
+          chmod 777 smoke
+          docker run --rm -v "$PWD/smoke:/work" "$IMAGE" sh -c \
+            'hyperframes --version && ffmpeg -version | head -1 && runpodctl version && hyperframes render . --fps 10 --output out.mp4 && test -s out.mp4'
+          docker image inspect "$IMAGE" --format 'size bytes: {{.Size}}'
+      - name: Push to GitHub Container Registry
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE"
+      - name: Push a copy to Docker Hub
+        if: github.event_name == 'push' && env.DOCKERHUB_TOKEN != ''
+        run: |
+          echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+          docker tag "$IMAGE" "docker.io/$DOCKERHUB_USERNAME/render-gpu-image:v1"
+          docker push "docker.io/$DOCKERHUB_USERNAME/render-gpu-image:v1"
