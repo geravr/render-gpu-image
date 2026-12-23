@@ -1,0 +1,23 @@
+name: render-gpu-image
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Login
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Build without any repository files
+        run: docker build --provenance=false -t ghcr.io/geravr/render-gpu-image:v1 - < Dockerfile
+      - name: Check tools
+        run: |
+          docker run --rm ghcr.io/geravr/render-gpu-image:v1 sh -c 'hyperframes --version && chromium --version && ffmpeg -version | head -1 && runpodctl version'
+          docker image inspect ghcr.io/geravr/render-gpu-image:v1 --format 'size bytes: {{.Size}}'
+      - name: Push
+        run: docker push ghcr.io/geravr/render-gpu-image:v1
