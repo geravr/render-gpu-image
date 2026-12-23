@@ -19,8 +19,8 @@ jobs:
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build without any repository files
-        run: docker build --provenance=false -t "$IMAGE" - < Dockerfile
+      - name: Build
+        run: docker build --provenance=false -t "$IMAGE" .
       - name: Check tools and render one second of video
         run: |
           mkdir smoke
@@ -34,6 +34,18 @@ jobs:
           docker run --rm -v "$PWD/smoke:/work" "$IMAGE" sh -c \
             'hyperframes --version && ffmpeg -version | head -1 && runpodctl version && hyperframes render . --fps 10 --output out.mp4 && test -s out.mp4'
           docker image inspect "$IMAGE" --format 'size bytes: {{.Size}}'
+      - name: Check the serverless receiver with one job
+        run: |
+          token=ci0000000000000000000000000000000
+          url=http://127.0.0.1:8000/$token
+          tar czf video.tar.gz -C smoke index.html
+          docker run -d --name handler -p 8000:8000 "$IMAGE" /opt/handler/venv/bin/python -u /opt/handler/handler.py \
+            --test_input "{\"input\":{\"token\":\"$token\",\"cmd\":\"hyperframes render . --fps 10 --output out.mp4\"}}"
+          trap 'docker logs handler' EXIT
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors -T video.tar.gz "$url/video.tar.gz"
+          curl -fsS --retry 90 --retry-delay 2 --retry-all-errors -o result.mp4 "$url/out.mp4"
+          test -s result.mp4
+          test "$(docker wait handler)" = 0
       - name: Push to GitHub Container Registry
         if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
         run: |

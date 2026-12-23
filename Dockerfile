@@ -11,7 +11,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # loads: on a GPU host the NVIDIA libraries are mounted by the container runtime,
 # and without a GPU Chrome uses its bundled SwiftShader.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg python3 python3-numpy \
+ && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg python3 python3-numpy python3-venv \
       fonts-noto fonts-noto-color-emoji libvulkan1 libegl1 libgl1 \
       libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 \
       libxfixes3 libxrandr2 libgbm1 libasound2 libpango-1.0-0 libcairo2 libdbus-1-3 libexpat1 libx11-6 libxcb1 libxext6 \
@@ -23,5 +23,12 @@ RUN npm i -g hyperframes@0.10.63 && hyperframes browser ensure && npm cache clea
 RUN curl -fsSL https://github.com/runpod/runpodctl/releases/latest/download/runpodctl-linux-amd64.tar.gz \
  | tar xz -C /usr/local/bin runpodctl
 
+# Serverless receiver, in its own venv so renders keep using the system python.
+RUN python3 -m venv /opt/handler/venv \
+ && /opt/handler/venv/bin/pip install --no-cache-dir runpod==2.5.0 \
+ && /opt/handler/venv/bin/pip uninstall -y pip
+COPY handler.py /opt/handler/
+COPY --chmod=755 start.sh /usr/local/bin/start.sh
+
 WORKDIR /work
-CMD ["sleep", "infinity"]
+CMD ["start.sh"]
